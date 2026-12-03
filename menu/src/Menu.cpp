@@ -20,6 +20,24 @@ namespace Menu
     namespace
     {
         HWND g_window = nullptr;
+        // Interface scale last applied to the ImGui style, 1 before the first.
+        float g_appliedScale = 1.0f;
+
+        // Follows the DPI of the window: a style and font scale applied once
+        // per change, not per frame.
+        void ApplyScale()
+        {
+            if (!g_window)
+                return;
+            const float scale = ImGui_ImplWin32_GetDpiScaleForHwnd(g_window);
+            if (scale <= 0.0f || scale == g_appliedScale)
+                return;
+            ImGuiStyle& style = ImGui::GetStyle();
+            style.ScaleAllSizes(scale / g_appliedScale);
+            style.FontScaleDpi = scale;
+            g_appliedScale = scale;
+            Logger::Debug("[Menu] DPI scale {:.2f}", scale);
+        }
     }
 
     bool Initialize(HWND hWnd)
@@ -78,6 +96,8 @@ namespace Menu
 
     void Render()
     {
+        ApplyScale();
+
         if (InputHook::menu_visible.load())
         {
             if (ImGui::Begin("HackFramework", nullptr, ImGuiWindowFlags_NoSavedSettings))
@@ -109,6 +129,8 @@ namespace Menu
 
         ImGui::DestroyContext();
         g_window = nullptr;
+        // The next context starts from the default style and scale.
+        g_appliedScale = 1.0f;
 
         Logger::Debug("[Menu] Shutdown: ImGui context destroyed");
     }

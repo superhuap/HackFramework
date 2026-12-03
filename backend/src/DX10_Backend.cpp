@@ -215,10 +215,17 @@ namespace
     }
 
     // The application answers a removed device with a new one: release our
-    // references before they see the result of the present.
+    // references before they see the result of the present. A teardown
+    // requested while this present was under way is released here too, by the
+    // thread that used the device for the frame and its present; the frame
+    // lock keeps it from another thread's frame.
     HRESULT AfterPresent(HRESULT result)
     {
-        if (result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET)
+        const bool removed = result == DXGI_ERROR_DEVICE_REMOVED || result == DXGI_ERROR_DEVICE_RESET;
+        if (!removed && !Core::TeardownPending())
+            return result;
+        std::lock_guard<std::mutex> lock(g_frameMutex);
+        if (removed)
         {
             static std::atomic<bool> g_logged{false};
             if (!g_logged.exchange(true))
@@ -226,10 +233,7 @@ namespace
                               static_cast<unsigned long>(result));
             Core::Guarded(&Teardown);
         }
-        else
-        {
-            return result;
-        }
+        Core::ServiceTeardown(&Teardown);
         return result;
     }
 
@@ -239,7 +243,10 @@ namespace
         if (!InputHook::shutting_down.load())
             Core::Guarded([&] { OnPresent(swapChain, flags); });
         else
+        {
+            std::lock_guard<std::mutex> lock(g_frameMutex);
             Core::ServiceTeardown(&Teardown);
+        }
         return AfterPresent(oPresent(swapChain, syncInterval, flags));
     }
 
@@ -250,7 +257,10 @@ namespace
         if (!InputHook::shutting_down.load())
             Core::Guarded([&] { OnPresent(swapChain, flags); });
         else
+        {
+            std::lock_guard<std::mutex> lock(g_frameMutex);
             Core::ServiceTeardown(&Teardown);
+        }
         return AfterPresent(oPresent1(swapChain, syncInterval, flags, params));
     }
 
@@ -399,8 +409,9 @@ void DX10_Backend::Shutdown()
         g_installedHooks.clear();
     }
 
-    // The rendering thread did not answer (the game stopped presenting, say):
-    // release inline now that no hook can run.
+    // The rendering thread did not answer (the game stopped presenting, say)
+    // and no present released the overlay: release inline now that no hook can
+    // run.
     if (Core::TeardownPending() || g_device)
         Core::Guarded(&Teardown);
     Core::ResetTeardown();

@@ -246,9 +246,19 @@ namespace
         }
         else
         {
+            std::lock_guard<std::mutex> lock(g_frameMutex);
             Core::ServiceTeardown(&Teardown);
         }
-        return g_swapBuffers(hdc);
+        const BOOL result = g_swapBuffers(hdc);
+        // A teardown requested while this present was under way is released
+        // here, by the thread that has the context current for it; the frame
+        // lock keeps it from another thread's frame.
+        if (Core::TeardownPending())
+        {
+            std::lock_guard<std::mutex> lock(g_frameMutex);
+            Core::ServiceTeardown(&Teardown);
+        }
+        return result;
     }
 
     BOOL WINAPI HookDeleteContext(HGLRC context)
@@ -348,8 +358,8 @@ void OPENGL_Backend::Shutdown()
         g_installedHooks.clear();
     }
 
-    // The rendering thread did not answer (the game stopped swapping, say):
-    // release inline now that no hook can run.
+    // The rendering thread did not answer (the game stopped swapping, say) and
+    // no present released the overlay: release inline now that no hook can run.
     if (Core::TeardownPending() || g_ready)
         Core::Guarded(&Teardown);
     Core::ResetTeardown();

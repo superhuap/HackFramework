@@ -197,8 +197,20 @@ namespace
 
     void AfterPresent()
     {
-        if (--t_presentDepth == 0)
-            Core::ServiceTeardown(&Teardown);
+        const int depth = --t_presentDepth;
+        if (depth > 0)
+            return;
+        // The hook skipped OnPresent() when a shutdown was under way: the
+        // counter went below zero.
+        if (depth < 0)
+            t_presentDepth = 0;
+        // A teardown requested while this present was under way is released
+        // here, by the thread that used the device; the frame lock keeps it
+        // from another thread's frame.
+        if (!Core::TeardownPending())
+            return;
+        std::lock_guard<std::mutex> lock(g_frameMutex);
+        Core::ServiceTeardown(&Teardown);
     }
 
     template <DeviceKind Kind>
@@ -463,8 +475,9 @@ void DX9_Backend::Shutdown()
         g_installedHooks.clear();
     }
 
-    // The rendering thread did not answer (the game stopped presenting, say):
-    // release inline now that no hook can run.
+    // The rendering thread did not answer (the game stopped presenting, say)
+    // and no present released the overlay: release inline now that no hook can
+    // run.
     if (Core::TeardownPending() || g_device)
         Core::Guarded(&Teardown);
     Core::ResetTeardown();

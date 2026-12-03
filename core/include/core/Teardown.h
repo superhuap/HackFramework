@@ -11,14 +11,18 @@
 namespace Core
 {
 
-    // Called by the backend inside the present hook: runs `teardown` when a
-    // teardown has been requested, once. Must run on the rendering thread.
+    // Called by the backend after the application's present call, in addition
+    // to inside the present hook: a teardown requested while the present was
+    // under way is released here, by the thread that used the device for the
+    // frame and its present. Must run under the frame lock of the backend.
     void ServiceTeardown(void (*teardown)());
 
     // Requests the rendering thread to run `teardown` at its next present and
-    // waits until it did. False on timeout, or when the hooks are already
-    // removed and no present can come (check TeardownPending() afterwards).
-    // Not from DllMain and not from inside a hook.
+    // waits until it did. False on timeout: the request then stays pending, a
+    // thread that is presenting releases the overlay after its present
+    // returns. The caller releases it itself only once no hook can run (see
+    // TeardownPending()), which is what Shutdown() does after waiting for the
+    // hooks to drain. Not from DllMain and not from inside a hook.
     bool TeardownOnRenderThread(void (*teardown)(), unsigned timeoutMs = 1000);
 
     // True while a teardown was requested but not served yet.

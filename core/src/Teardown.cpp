@@ -45,9 +45,12 @@ namespace Core
         std::unique_lock<std::mutex> lock(g_signalMutex);
         if (g_signal.wait_for(lock, std::chrono::milliseconds(timeoutMs), [] { return g_done; }))
             return true;
-        // The rendering thread did not answer in time: the caller decides
-        // whether to run the teardown itself once the hooks are gone.
-        return !g_pending.exchange(false);
+        // The rendering thread did not answer in time: the request stays
+        // pending, and a thread that is presenting releases the overlay once
+        // its present returns (the backends service it after the present).
+        // The caller releases it itself only once no hook can run any more,
+        // see TeardownPending().
+        return false;
     }
 
     bool TeardownPending() { return g_pending.load(std::memory_order_acquire); }

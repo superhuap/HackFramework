@@ -142,6 +142,7 @@ namespace
         VkFormat format = VK_FORMAT_UNDEFINED;
         VkExtent2D extent{};
         HWND window = nullptr;
+        VkColorSpaceKHR colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
     };
 
     struct QueueInfo
@@ -175,6 +176,9 @@ namespace
 
         VkSwapchainKHR swapchain = VK_NULL_HANDLE;
         VkExtent2D extent{};
+        HWND window = nullptr;
+        // HDR10: BT.2020 colors encoded with the PQ curve.
+        bool pq = false;
         std::vector<VkImage> images;
         std::vector<VkImageView> views;
         std::vector<VkFramebuffer> framebuffers;
@@ -443,6 +447,7 @@ namespace
         r.family = family;
         r.format = format;
         r.imageCount = imageCount;
+        r.window = window;
 
         VkAttachmentDescription attachment{};
         attachment.format = format;
@@ -660,6 +665,10 @@ namespace
                          r.imageCount != imageCount))
             Teardown();
         ReleaseSwapchainResources();
+        // HDR10: the swap chain stores BT.2020 colors encoded with the PQ curve.
+        r.pq = swapchainInfo.colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT &&
+               (swapchainInfo.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 ||
+                swapchainInfo.format == VK_FORMAT_A2R10G10B10_UNORM_PACK32);
 
         if (!r.device)
         {
@@ -680,6 +689,10 @@ namespace
             // The same device presents to another window: the input follows the overlay.
             ++g_setupFailures;
             return false;
+        }
+        else
+        {
+            r.window = swapchainInfo.window;
         }
         if (!CreateSwapchainResources(swapchain, swapchainInfo.extent))
         {
@@ -732,6 +745,8 @@ namespace
         ImDrawData* drawData = Frame();
         if (StoresLinear(r.format))
             ImGuiColors::LinearizeColors(drawData);
+        else if (r.pq)
+            ImGuiColors::EncodePqColors(drawData, Core::SdrWhiteNits(r.window));
 
         VkCommandBufferBeginInfo beginInfo{};
         beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
@@ -813,7 +828,7 @@ namespace
         if (!known)
             window = Core::FindProcessWindow(info.imageExtent.width, info.imageExtent.height);
         std::lock_guard<std::mutex> lock(g_mutex);
-        g_swapchains[swapchain] = {device, info.imageFormat, info.imageExtent, window};
+        g_swapchains[swapchain] = {device, info.imageFormat, info.imageExtent, window, info.imageColorSpace};
         g_setupFailures = 0;
     }
 

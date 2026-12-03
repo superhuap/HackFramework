@@ -38,6 +38,7 @@ namespace
     using ResizeBuffersFn = HRESULT(__stdcall*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
     using ResizeBuffers1Fn = HRESULT(__stdcall*)(IDXGISwapChain3*, UINT, UINT, UINT, DXGI_FORMAT, UINT,
                                                  const UINT*, IUnknown* const*);
+    using SetColorSpace1Fn = HRESULT(__stdcall*)(IDXGISwapChain3*, DXGI_COLOR_SPACE_TYPE);
     using ExecuteCommandListsFn = void(__stdcall*)(ID3D12CommandQueue*, UINT, ID3D12CommandList* const*);
     using D3D12CreateDeviceFn = HRESULT(__stdcall*)(IUnknown*, D3D_FEATURE_LEVEL, REFIID, void**);
     using CreateDXGIFactory1Fn = HRESULT(__stdcall*)(REFIID, void**);
@@ -77,6 +78,10 @@ namespace
     Present1Fn oPresent1 = nullptr;
     ResizeBuffersFn oResizeBuffers = nullptr;
     ResizeBuffers1Fn oResizeBuffers1 = nullptr;
+    SetColorSpace1Fn oSetColorSpace1 = nullptr;
+
+    // HDR10: the color space the game sets on its swap chains.
+    Dxgi::ColorSpaceState g_colorSpace{Dxgi::Family::Dx12};
 
     struct Hook
     {
@@ -523,8 +528,7 @@ namespace
         // Before any reference to the back buffer, which an exception in the frame would leak.
         ImGui_ImplDX12_NewFrame();
         ImDrawData* drawData = Frame();
-        if (Dxgi::StoresLinear(g_format))
-            ImGuiColors::LinearizeColors(drawData);
+        g_colorSpace.Encode(swapChain, g_format, drawData, g_boundWindow);
 
         ID3D12Resource* buffer = nullptr;
         if (FAILED(swapChain->GetBuffer(index, IID_PPV_ARGS(&buffer))))
@@ -675,6 +679,15 @@ namespace
         if (!InputHook::shutting_down.load())
             Core::Guarded([&] { PreResize(swapChain); });
         return oResizeBuffers1(swapChain, bufferCount, width, height, newFormat, flags, nodeMasks, queues);
+    }
+
+    HRESULT STDMETHODCALLTYPE HookSetColorSpace1(IDXGISwapChain3* swapChain, DXGI_COLOR_SPACE_TYPE colorSpace)
+    {
+        Core::ScopedCall call;
+        const HRESULT hr = oSetColorSpace1(swapChain, colorSpace);
+        if (SUCCEEDED(hr))
+            Core::Guarded([&] { g_colorSpace.Record(swapChain, colorSpace); });
+        return hr;
     }
 
     void STDMETHODCALLTYPE HookExecuteCommandLists(ID3D12CommandQueue* queue, UINT count,
@@ -850,6 +863,10 @@ namespace
                                       Core::VirtualMethod(swapChain3, Dxgi::kResizeBuffers1Index),
                                       reinterpret_cast<void*>(&HookResizeBuffers1),
                                       reinterpret_cast<void**>(&oResizeBuffers1));
+                hooked |= InstallHook("IDXGISwapChain3::SetColorSpace1",
+                                      Core::VirtualMethod(swapChain3, Dxgi::kSetColorSpace1Index),
+                                      reinterpret_cast<void*>(&HookSetColorSpace1),
+                                      reinterpret_cast<void**>(&oSetColorSpace1));
                 swapChain3->Release();
             }
             Core::Release(swapChain);
@@ -875,6 +892,7 @@ bool DX12_Backend::Initialize()
 
     Core::ResetFault();
     InputHook::shutting_down.store(false);
+    g_colorSpace.BeginInstall();
 
     g_module = LoadLibraryW(L"d3d12.dll");
     g_dxgiModule = LoadLibraryW(L"dxgi.dll");

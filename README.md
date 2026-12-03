@@ -138,6 +138,7 @@ MinGW 会加 `lib` 前缀；MSVC 不加。
 - 日志：Debug 构建会弹出 "Debug Logger Console" 控制台；Release 构建关闭日志。
 - 带反作弊的联机游戏会检测注入，仅建议在自建测试程序或单机环境使用。
 - `INSERT` 只控制配置菜单的显示。已勾选功能的 `OnDraw`（ESP、准星等）每帧都会绘制，与菜单是否可见无关。
+- HDR10 交换链（10 位后缓冲 + PQ 色彩空间）下，覆盖层按系统 SDR 白点亮度做 BT.2020 / PQ 编码，颜色与 SDR 下一致；普通 SDR、sRGB 与浮点后缓冲的行为不变。
 - `DrawOptions` 只在菜单可见时调用，用于放置 checkbox 之外的配置控件；`OnDraw` 没有当前窗口，只能使用 `ImGui::GetBackgroundDrawList()` / `GetForegroundDrawList()` 绘制。
 - Vulkan 后端目前把菜单命令提交到 Present 队列。若游戏的 Present 队列不支持 `VK_QUEUE_GRAPHICS_BIT`（少数引擎），菜单可能出现异常；参考项目 UniversalHookX 对此有 compute 队列回退，本框架尚未移植。
 

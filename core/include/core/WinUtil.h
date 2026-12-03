@@ -45,6 +45,11 @@ namespace Core
     // else the one of the foreground process, else the largest.
     HWND FindProcessWindow(uint32_t width = 0, uint32_t height = 0);
 
+    // Brightness of white in SDR content on the display of `window`, in nits:
+    // an HDR10 swap chain is drawn as bright as the SDR content of the game.
+    // 80 (the Windows default) when it cannot be read.
+    float SdrWhiteNits(HWND window);
+
 } // namespace Core
 
 #endif // HACKFRAMEWORK_WINUTIL_H

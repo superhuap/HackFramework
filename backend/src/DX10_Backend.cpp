@@ -37,7 +37,6 @@ namespace
     using ResizeBuffersFn = HRESULT(__stdcall*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT);
     using ResizeBuffers1Fn = HRESULT(__stdcall*)(IDXGISwapChain3*, UINT, UINT, UINT, DXGI_FORMAT, UINT,
                                                  const UINT*, IUnknown* const*);
-    using SetColorSpace1Fn = HRESULT(__stdcall*)(IDXGISwapChain3*, DXGI_COLOR_SPACE_TYPE);
     using D3D10CreateDeviceAndSwapChainFn =
         HRESULT(__stdcall*)(IDXGIAdapter*, D3D10_DRIVER_TYPE, HMODULE, UINT, UINT,
                             const DXGI_SWAP_CHAIN_DESC*, IDXGISwapChain**, ID3D10Device**, D3D_FEATURE_LEVEL*,
@@ -53,10 +52,6 @@ namespace
     Present1Fn oPresent1 = nullptr;
     ResizeBuffersFn oResizeBuffers = nullptr;
     ResizeBuffers1Fn oResizeBuffers1 = nullptr;
-    SetColorSpace1Fn oSetColorSpace1 = nullptr;
-
-    // HDR10: the color space the game sets on its swap chains.
-    Dxgi::ColorSpaceState g_colorSpace{Dxgi::Family::Dx10};
 
     struct Hook
     {
@@ -119,9 +114,9 @@ namespace
     }
 
     // The render target view of the current back buffer, created per frame so
-    // that a ResizeBuffers needs no bookkeeping. `format` reports the format
-    // of the render target, for the color conversion of the vertices.
-    ID3D10RenderTargetView* CreateTarget(DXGI_FORMAT& format)
+    // that a ResizeBuffers needs no bookkeeping. `linear` reports a render
+    // target that stores linear values.
+    ID3D10RenderTargetView* CreateTarget(bool& linear)
     {
         ID3D10Texture2D* buffer = nullptr;
         if (FAILED(g_swapChain->GetBuffer(0, IID_PPV_ARGS(&buffer))))
@@ -130,7 +125,7 @@ namespace
         buffer->GetDesc(&textureDesc);
         D3D10_RENDER_TARGET_VIEW_DESC viewDesc{};
         viewDesc.Format = Dxgi::RenderTargetFormat(textureDesc.Format);
-        format = viewDesc.Format;
+        linear = Dxgi::StoresLinear(viewDesc.Format);
         viewDesc.ViewDimension = textureDesc.SampleDesc.Count > 1 ? D3D10_RTV_DIMENSION_TEXTURE2DMS
                                                                   : D3D10_RTV_DIMENSION_TEXTURE2D;
         ID3D10RenderTargetView* target = nullptr;
@@ -160,11 +155,12 @@ namespace
         ImGui_ImplDX10_NewFrame();
         ImDrawData* drawData = Frame();
 
-        DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
-        ID3D10RenderTargetView* target = CreateTarget(format);
+        bool linear = false;
+        ID3D10RenderTargetView* target = CreateTarget(linear);
         if (!target)
             return;
-        g_colorSpace.Encode(g_swapChain, format, drawData, g_boundWindow);
+        if (linear)
+            ImGuiColors::LinearizeColors(drawData);
 
         // Save and restore the pipeline state the game left behind.
         ID3D10RenderTargetView* previous[D3D10_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
@@ -284,15 +280,6 @@ namespace
         return oResizeBuffers1(swapChain, bufferCount, width, height, newFormat, flags, nodeMasks, queues);
     }
 
-    HRESULT STDMETHODCALLTYPE HookSetColorSpace1(IDXGISwapChain3* swapChain, DXGI_COLOR_SPACE_TYPE colorSpace)
-    {
-        Core::ScopedCall call;
-        const HRESULT hr = oSetColorSpace1(swapChain, colorSpace);
-        if (SUCCEEDED(hr))
-            Core::Guarded([&] { g_colorSpace.Record(swapChain, colorSpace); });
-        return hr;
-    }
-
     bool InstallHook(const char* name, void* target, void* detour, void** original)
     {
         if (!HookHelper::InstallHook(name, target, detour, original))
@@ -309,7 +296,6 @@ bool DX10_Backend::Initialize()
 
     Core::ResetFault();
     InputHook::shutting_down.store(false);
-    g_colorSpace.BeginInstall();
 
     // A dummy D3D10 swap chain provides the IDXGISwapChain vtable to hook.
     HMODULE module = LoadLibraryW(L"d3d10.dll");
@@ -367,10 +353,6 @@ bool DX10_Backend::Initialize()
                                   Core::VirtualMethod(swapChain3, Dxgi::kResizeBuffers1Index),
                                   reinterpret_cast<void*>(&HookResizeBuffers1),
                                   reinterpret_cast<void**>(&oResizeBuffers1));
-            hooked |= InstallHook("IDXGISwapChain3::SetColorSpace1",
-                                  Core::VirtualMethod(swapChain3, Dxgi::kSetColorSpace1Index),
-                                  reinterpret_cast<void*>(&HookSetColorSpace1),
-                                  reinterpret_cast<void**>(&oSetColorSpace1));
             swapChain3->Release();
         }
         Core::Release(swapChain);
